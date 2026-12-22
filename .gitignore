@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+model/*.onnx
+app/grpc_gen/
+reports/raw/
+.hypothesis/
+.schemathesis/

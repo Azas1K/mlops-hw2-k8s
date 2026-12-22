@@ -1,0 +1,16 @@
+# Конфиг kind для ДЗ2: одна нода (control-plane), на ней же крутятся Pod'ы.
+# Одна нода выбрана сознательно: PVC inference-data — ReadWriteOnce, и обе
+# реплики обязаны видеть один том (см. README, «PVC и режим доступа»).
+# extraPortMappings не нужны: проверка идёт через kubectl port-forward.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: mlops-hw2
+nodes:
+  - role: control-plane
+    kubeadmConfigPatches:
+      - |
+        kind: InitConfiguration
+        nodeRegistration:
+          kubeletExtraArgs:
+            # чаще обновляем статистику для metrics-server/HPA
+            housekeeping-interval: "10s"

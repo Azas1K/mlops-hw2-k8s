@@ -1,0 +1,13 @@
+.git
+.github
+**/__pycache__
+**/*.pyc
+.venv
+venv
+tests
+loadtest
+reports
+docs
+*.md
+model/*.onnx
+app/grpc_gen

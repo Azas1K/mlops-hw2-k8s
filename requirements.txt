@@ -1,0 +1,27 @@
+# Runtime-зависимости образа (полный lock, ставится с --no-deps).
+# Прямые: fastapi, uvicorn, grpcio, onnx (+ numpy/protobuf, которые onnx тянет сам).
+# ДЗ2 добавила РОВНО ОДНУ прямую зависимость — psycopg (+ его бинарное колесо)
+# для опциональной базы признаков (доп. задание 8). Больше ничего не добавлено.
+# Остальное — их транзитивные зависимости. Обновление: см. README.
+fastapi==0.159.1
+uvicorn==0.54.0
+grpcio==1.84.1
+onnx==1.23.2
+psycopg==3.3.10
+psycopg-binary==3.3.10
+numpy==2.5.4
+protobuf==7.36.2
+# --- transitive ---
+annotated-doc==0.0.5
+annotated-types==0.8.0
+anyio==4.15.1
+click==8.5.0
+h11==0.16.0
+idna==3.20
+ml_dtypes==0.6.0
+opentelemetry-api==1.45.1
+pydantic==2.14.1
+pydantic_core==2.50.1
+starlette==1.9.0
+typing-inspection==0.4.4
+typing_extensions==4.16.0

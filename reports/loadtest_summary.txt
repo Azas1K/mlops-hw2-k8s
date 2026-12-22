@@ -1,0 +1,8 @@
+rest_w1_u1: req=3769 fail=0 rps=130 p50=7 p95=11 p99=17 max=118 mem=66.55MiB / 7.839GiB
+rest_w1_u8: req=4185 fail=0 rps=144 p50=52 p95=94 p99=120 max=184 mem=73.57MiB / 7.839GiB
+rest_w1_u32: req=4225 fail=0 rps=146 p50=200 p95=460 p99=620 max=1097 mem=83.92MiB / 7.839GiB
+rest_w2_u32: req=3986 fail=0 rps=137 p50=200 p95=480 p99=720 max=1367 mem=182.8MiB / 7.839GiB
+rest_w1_u200: req=4671 fail=0 rps=156 p50=1300 p95=1600 p99=1900 max=2360 mem=107.8MiB / 7.839GiB
+grpc_w1_u1: req=4391 fail=0 rps=151 p50=6 p95=9 p99=13 max=96 mem=64.04MiB
+grpc_w1_u8: req=4935 fail=0 rps=170 p50=45 p95=76 p99=94 max=149 mem=71.5MiB
+grpc_w1_u32: req=4879 fail=0 rps=168 p50=180 p95=260 p99=310 max=381 mem=72.39MiB

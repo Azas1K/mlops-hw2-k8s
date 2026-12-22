@@ -1,0 +1,41 @@
+# HPA по CPU, 2..3 реплики — доп. задание 7.
+# Требует metrics-server в кластере (bootstrap_cluster.sh ставит его
+# с флагом --kubelet-insecure-tls, иначе в kind он не стартует).
+# Порог: 60% от requests.cpu = 60% от 200m = 120m на Pod.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: inference
+  labels:
+    app.kubernetes.io/name: inference
+    app.kubernetes.io/part-of: mlops-hw2
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: inference
+  minReplicas: 2
+  maxReplicas: 3
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 60
+  behavior:
+    scaleUp:
+      # вверх реагируем быстро, чтобы рост до 3 реплик был виден под нагрузкой
+      stabilizationWindowSeconds: 0
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 15
+    scaleDown:
+      # вниз — через 60 с после снятия нагрузки (по умолчанию 300 с, слишком долго
+      # для демонстрации возврата к двум репликам)
+      stabilizationWindowSeconds: 60
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 30

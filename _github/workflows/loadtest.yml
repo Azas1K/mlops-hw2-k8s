@@ -1,0 +1,51 @@
+name: Load test
+
+# Ручной запуск: нагрузочный тест опубликованного образа на раннере GitHub (4 vCPU / 16 GB)
+on:
+  workflow_dispatch:
+    inputs:
+      image:
+        description: "Image to test (default: ghcr.io/<repo>:latest)"
+        required: false
+      users:
+        description: "Concurrent users"
+        default: "32"
+      duration:
+        description: "Duration per protocol"
+        default: "60s"
+
+jobs:
+  loadtest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install tools
+        run: |
+          pip install --no-deps -r requirements.txt
+          pip install -r requirements-build.txt -r requirements-dev.txt
+          sh scripts/gen_proto.sh
+      - name: Start service
+        run: |
+          IMAGE="${{ inputs.image }}"
+          [ -z "$IMAGE" ] && IMAGE="ghcr.io/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]'):latest"
+          docker run -d --name mnist -p 8080:8080 -p 8081:8081 --cpus=3 --memory=16g "$IMAGE"
+          for i in $(seq 1 60); do curl -sf localhost:8080/v2/health/ready && break; sleep 1; done
+      - name: REST
+        run: |
+          mkdir -p reports/loadtest
+          locust -f loadtest/locustfile.py RestUser --host http://localhost:8080 --headless \
+            -u ${{ inputs.users }} -r 8 -t ${{ inputs.duration }} --processes 2 \
+            --csv reports/loadtest/rest --html reports/loadtest/rest.html --only-summary
+      - name: gRPC
+        run: |
+          locust -f loadtest/locustfile.py GrpcUser --host localhost:8081 --headless \
+            -u ${{ inputs.users }} -r 8 -t ${{ inputs.duration }} --processes 2 \
+            --csv reports/loadtest/grpc --html reports/loadtest/grpc.html --only-summary
+      - run: docker stats --no-stream mnist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: loadtest-report
+          path: reports/loadtest

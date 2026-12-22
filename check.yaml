@@ -1,0 +1,120 @@
+# check.yaml — что проверяющему скрипту курса нужно знать о сдаче.
+# МЛОпс ДЗ2, Кругликов Глеб Александрович (GitHub: Azas1K).
+#
+# > **[ГЛЕБ: проверь]** Транспорт заявлен http (REST). Сервис умеет и gRPC
+# > (порт 8081, тот же контракт OIP), но проверяющий скрипт пойдёт по одному
+# > транспорту — выбран REST, потому что пример запроса в JSON и его проще
+# > воспроизвести руками через curl.
+transport: http
+port: 8080
+request: examples/infer_request.json
+
+# Манифесты, которые нужно применить (порядок = порядок имён файлов).
+manifests: k8s/
+
+# Имена ресурсов (заданы условием ДЗ2).
+resources:
+  deployment: inference
+  service: inference
+  configmap: inference-config
+  pvc: inference-data
+  job: model-download
+  secret: inference-db
+  hpa: inference
+
+# Эндпоинты OIP для проверки.
+endpoints:
+  model_metadata: /v2/models/mnist
+  model_ready: /v2/models/mnist/ready
+  server_metadata: /v2                      # version = версия сборки образа
+  health_live: /v2/health/live
+  health_ready: /v2/health/ready
+  infer: /v2/models/mnist/infer
+  # не часть OIP: сводка по источнику модели и базе признаков
+  info: /v2/info
+
+# Образ: тег зафиксирован, latest не используется.
+# > **[ГЛЕБ: проверь]** Образ собирается локально и загружается в kind
+# > (kind load docker-image). Если решишь брать образ из GHCR — поменяй
+# > image в k8s/04-job-model-download.yaml и k8s/05-deployment.yaml
+# > (там три вхождения mnist-oip:v1) и сними imagePullPolicy: IfNotPresent.
+image:
+  repository: mnist-oip
+  tag: v1
+  rollback_tag: v2        # второй тег для проверки обновления и откага
+  pull_policy: IfNotPresent
+
+# > **[ГЛЕБ: проверь]** Выбранные requests/limits. Исходил из того, что
+# > inference numpy-реализацией onnx упирается в CPU, а памяти нужно ~250 МБ
+# > на один uvicorn-worker (в ConfigMap WORKERS=1). requests.cpu=200m выбран
+# > ещё и потому, что от него считается порог HPA.
+resources_requests_limits:
+  requests: {cpu: 200m, memory: 256Mi}
+  limits: {cpu: "1", memory: 512Mi}
+
+# Дополнительные задания, которые заявлены к проверке.
+# > **[ГЛЕБ: реши сам]** Каждое из трёх добавляет отладки утром. Если времени
+# > мало — выставь enabled: false у того, что не хочешь сдавать, и убери
+# > соответствующий манифест из k8s/ (HPA — 07-hpa.yaml, база признаков —
+# > 03-feature-db.yaml и 01-secret-inference-db.yaml).
+extra:
+  # Доп. задание 6: обновление и откат подтверждаются по метаданным.
+  image_update_rollback:
+    enabled: true
+    # версия сборки видна и в метаданных сервера, и в properties модели
+    check_field: version
+    check_endpoint: /v2
+    model_metadata_field: properties.build_version
+    from_image: mnist-oip:v1
+    to_image: mnist-oip:v2
+    expected_before: v1
+    expected_after: v2
+    update_command: kubectl set image deployment/inference server=mnist-oip:v2
+    rollback_command: kubectl rollout undo deployment/inference
+
+  # Доп. задание 7: HPA по CPU, 2..3 реплики.
+  hpa_cpu:
+    enabled: true
+    name: inference
+    min_replicas: 2
+    max_replicas: 3
+    metric: cpu
+    # > **[ГЛЕБ: проверь]** Порог 60% от requests.cpu (= 120m на Pod).
+    # > Ниже — реплики могут "дышать" от фоновых проб, выше — под нагрузкой
+    # > можно не добраться до третьей реплики.
+    target_cpu_utilization_percent: 60
+    requires: metrics-server
+
+  # Доп. задание 8: признаки из тестовой базы, креды из Secret.
+  feature_store:
+    enabled: true
+    secret: inference-db
+    secret_keys: [DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD, DB_TABLE]
+    database_manifest: k8s/03-feature-db.yaml
+    table: client_features
+    # запрос, результат которого зависит от строк в базе
+    request: examples/infer_request_features.json
+    request_parameter: client_id
+    # > **[ГЛЕБ: проверь]** Схема признаков придумана мной: строка задаёт
+    # > предобработку входа x' = clip(scale * u + bias, 0, 1), где u = 1-x
+    # > при invert. Смысл и таблица ожидаемых ответов — в README,
+    # > раздел «База признаков».
+    expected:
+      # examples/infer_request.json — настоящая цифра 7
+      without_client_id: {label: 7}
+      with_client_id_demo_washed: {label: 6}
+      # доказательство зависимости от базы: правка строки меняет ответ
+      after_sql: "UPDATE client_features SET bias = 0.0 WHERE client_id = 'demo-washed';"
+      after_sql_expected: {label: 7}
+
+# Проверяющий скрипт требует админских прав в кластере.
+# > **[ГЛЕБ: реши сам]** Этим пунктом сдача заявляет, что у тебя есть права
+# > администратора кластера. Локальный kind их даёт (контекст kind-* = user
+# > kubernetes-admin, группа system:masters). Проверить:
+# >   kubectl auth can-i '*' '*' --all-namespaces
+# > Если сдаёшь не в своём kind, а в чужом кластере — этот пункт надо снять.
+cluster_admin: true
+cluster: kind (локальный, контекст kind-mlops-hw2)
+
+# Namespace в манифестах не зашит: применять можно в любой временный namespace.
+namespace_independent: true

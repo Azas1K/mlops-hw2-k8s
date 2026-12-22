@@ -1,0 +1,33 @@
+# ConfigMap с параметрами модели — пункт 3 условия ДЗ2.
+# MODEL_NAME попадает в метаданные и в пути OIP (/v2/models/<MODEL_NAME>),
+# MODEL_PATH — путь к артефакту на томе PVC inference-data.
+# Проверка критерия: поменять MODEL_NAME → kubectl rollout restart deploy/inference
+# → имя меняется в GET /v2/models/<новое имя> и в ответах infer.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: inference-config
+  labels:
+    app.kubernetes.io/name: inference
+    app.kubernetes.io/part-of: mlops-hw2
+data:
+  # --- то, что требует условие ---
+  MODEL_NAME: "mnist"
+  MODEL_PATH: "/models/mnist/mnist-12.onnx"
+  # каталог модели на томе: его использует Job model-download и initContainer
+  MODEL_VOLUME_DIR: "/models/mnist"
+  # --- рантайм-настройки сервиса ---
+  MODEL_VERSION: "1"
+  # старое имя "mnist" остаётся рабочим алиасом в путях OIP после смены MODEL_NAME
+  MODEL_NAME_COMPAT: "1"
+  # том от Job может подъехать на пару секунд позже Pod
+  MODEL_WAIT_TIMEOUT_S: "60"
+  HTTP_PORT: "8080"
+  GRPC_PORT: "8081"
+  # один uvicorn-worker на Pod: при limit 1 CPU утилизация CPU становится
+  # осмысленной метрикой для HPA, а памяти нужно вдвое меньше
+  WORKERS: "1"
+  MAX_INFLIGHT: "4"
+  LOG_LEVEL: "info"
+  # 0 — без кеша: правка строки в базе признаков видна в следующем же запросе
+  FEATURE_CACHE_TTL_S: "0"

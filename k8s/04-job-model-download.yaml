@@ -1,0 +1,65 @@
+# Job, который кладёт файлы модели на PVC inference-data — пункт 4 условия ДЗ2.
+# Качает artefact с Hugging Face по той же зафиксированной ревизии, что и ДЗ1,
+# и сверяет sha256 (app/fetch_model.py). Идемпотентен: если файл уже на томе
+# и хеш совпадает, повторный запуск ничего не качает — именно это делает
+# проверяемым критерий «новая реплика использует те же файлы без повторной загрузки».
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: model-download
+  labels:
+    app.kubernetes.io/name: inference
+    app.kubernetes.io/component: model-download
+    app.kubernetes.io/part-of: mlops-hw2
+spec:
+  backoffLimit: 4
+  # Job остаётся в истории: по нему проверяется, что модель на том положил именно он.
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: inference
+        app.kubernetes.io/component: model-download
+    spec:
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        # том от local-path создаётся root'ом: fsGroup даёт процессу право записи
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+      containers:
+        - name: download
+          image: mnist-oip:v1
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-m", "app.fetch_model"]
+          args: ["--dest", "$(MODEL_VOLUME_DIR)", "--retries", "5"]
+          env:
+            - name: MODEL_VOLUME_DIR
+              valueFrom:
+                configMapKeyRef:
+                  name: inference-config
+                  key: MODEL_VOLUME_DIR
+          volumeMounts:
+            - name: model-data
+              mountPath: /models
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+      volumes:
+        - name: model-data
+          persistentVolumeClaim:
+            claimName: inference-data
+        - name: tmp
+          emptyDir: {}

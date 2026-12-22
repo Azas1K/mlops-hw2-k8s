@@ -1,0 +1,132 @@
+# Тестовая база признаков (PostgreSQL) — инфраструктура для доп. задания 8.
+# Схема и смысл признаков описаны в README (раздел «База признаков»).
+# Данные лежат в emptyDir: база тестовая, её содержимое воспроизводится
+# init-скриптом при каждом пересоздании Pod.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: feature-db-init
+  labels:
+    app.kubernetes.io/name: feature-db
+    app.kubernetes.io/part-of: mlops-hw2
+data:
+  init-features.sql: |
+    -- Признаки клиента = параметры предобработки входной картинки.
+    -- Сервис применяет их ДО модели:
+    --     u  = 1 - x   если invert, иначе u = x
+    --     x' = clip(scale * u + bias, 0, 1)
+    -- Поэтому UPDATE в этой таблице детерминированно меняет ответ модели
+    -- на один и тот же inference-запрос с parameters.client_id.
+    CREATE TABLE IF NOT EXISTS client_features (
+        client_id  TEXT PRIMARY KEY,
+        scale      DOUBLE PRECISION NOT NULL DEFAULT 1.0,
+        bias       DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+        invert     BOOLEAN          NOT NULL DEFAULT FALSE,
+        note       TEXT,
+        updated_at TIMESTAMPTZ      NOT NULL DEFAULT now()
+    );
+
+    INSERT INTO client_features (client_id, scale, bias, invert, note) VALUES
+        ('demo-default',  1.0,  0.0,  FALSE, 'нейтрально: ответ совпадает с запросом без client_id (label верный, p~1.0)'),
+        ('demo-inverted', 1.0,  0.0,  TRUE,  'инверсия яркости: label меняется на любой цифре (0 -> 5)'),
+        ('demo-blank',    0.0,  0.0,  FALSE, 'вход зануляется: всегда label 5, p=0.115 (ответ модели на пустую картинку)'),
+        ('demo-faded',    0.25, 0.0,  FALSE, 'слабый контраст: label сохраняется, уверенность падает (1.0 -> ~0.6)'),
+        ('demo-washed',   1.0,  0.9,  FALSE, 'засветка фона: вход почти белый, всегда label 6')
+    ON CONFLICT (client_id) DO NOTHING;
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: feature-db
+  labels:
+    app.kubernetes.io/name: feature-db
+    app.kubernetes.io/part-of: mlops-hw2
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: feature-db
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+      protocol: TCP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: feature-db
+  labels:
+    app.kubernetes.io/name: feature-db
+    app.kubernetes.io/part-of: mlops-hw2
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: feature-db
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: feature-db
+        app.kubernetes.io/part-of: mlops-hw2
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16.6-alpine
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            # учётные данные берём из того же Secret, что и сервис инференса
+            - name: POSTGRES_DB
+              valueFrom:
+                secretKeyRef:
+                  name: inference-db
+                  key: DB_NAME
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: inference-db
+                  key: DB_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: inference-db
+                  key: DB_PASSWORD
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          volumeMounts:
+            - name: pgdata
+              mountPath: /var/lib/postgresql/data
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\" -h 127.0.0.1"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 12
+          livenessProbe:
+            tcpSocket:
+              port: postgres
+            initialDelaySeconds: 20
+            periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+      volumes:
+        - name: pgdata
+          emptyDir: {}
+        - name: init
+          configMap:
+            name: feature-db-init

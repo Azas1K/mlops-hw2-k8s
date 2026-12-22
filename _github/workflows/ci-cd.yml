@@ -1,0 +1,143 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: ghcr.io
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  test:
+    name: Unit tests (REST + gRPC)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+      - name: Install deps
+        run: pip install --no-deps -r requirements.txt && pip install -r requirements-build.txt -r requirements-dev.txt
+      - name: Generate gRPC stubs
+        run: sh scripts/gen_proto.sh
+      - name: Fetch model from Hugging Face (pinned revision + sha256)
+        run: python scripts/fetch_model.py model
+      - name: Pytest
+        run: python -m pytest -q tests
+
+  build:
+    name: Build, check, fuzz, push
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Image metadata (tags/labels)
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ github.repository }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,format=short
+            type=semver,pattern={{version}}
+            type=ref,event=pr
+
+      - name: Build image (load locally for checks)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: mnist-oip:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Check image size < 1 GB
+        run: |
+          size=$(docker image inspect mnist-oip:ci --format '{{.Size}}')
+          echo "image size: $((size/1024/1024)) MiB"
+          test "$size" -lt 1000000000
+
+      - name: SBOM (syft) — only allowed Python packages
+        uses: anchore/sbom-action@v0
+        with:
+          image: mnist-oip:ci
+          format: spdx-json
+          output-file: sbom.spdx.json
+          upload-artifact: true
+
+      - name: Start container (4 CPU / 16 GB, as on the grader)
+        run: |
+          docker run -d --name mnist -p 8080:8080 -p 8081:8081 --cpus=4 --memory=16g mnist-oip:ci
+          for i in $(seq 1 60); do curl -sf localhost:8080/v2/health/ready && break; sleep 1; done
+          curl -sf localhost:8080/v2/models/mnist
+
+      - name: Smoke test REST + gRPC against the container
+        run: |
+          pip install --no-deps -r requirements.txt && pip install -r requirements-build.txt -r requirements-dev.txt
+          sh scripts/gen_proto.sh
+          python scripts/smoke.py --http http://localhost:8080 --grpc localhost:8081
+
+      - name: Fuzz gRPC (random bytes + random ModelInferRequest)
+        run: python scripts/fuzz_grpc.py localhost:8081 3000
+
+      - name: Fuzz OpenAPI with schemathesis
+        run: |
+          st run http://localhost:8080/openapi.json --checks all --max-examples 100 \
+            --report junit --report-dir reports/fuzz
+      - name: Container logs
+        if: always()
+        run: docker logs mnist 2>&1 | tail -100
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fuzz-report
+          path: reports/fuzz
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push image
+        if: github.event_name != 'pull_request'
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          sbom: true
+          provenance: mode=max
+
+      - name: Summary
+        if: github.event_name != 'pull_request'
+        run: |
+          {
+            echo "### Image published"
+            echo '```'
+            echo "${{ steps.meta.outputs.tags }}"
+            echo '```'
+            echo "digest: \`${{ steps.push.outputs.digest }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

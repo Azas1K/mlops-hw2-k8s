@@ -1,0 +1,13 @@
+{
+  "name": "mnist",
+  "version": "1",
+  "source": "https://huggingface.co/onnxmodelzoo/mnist-12",
+  "hf_repo": "onnxmodelzoo/mnist-12",
+  "hf_revision": "1cd752f4a3d818fa215aa621c78b8a10a4a1a3a5",
+  "file": "mnist-12.onnx",
+  "sha256": "5c688690f8bacf667d4c2074af5ad0646ca328d7ab03eccf944a65b320171bdd",
+  "license": "apache-2.0",
+  "opset": 12,
+  "input": {"onnx_name": "Input3", "shape": [1, 1, 28, 28], "dtype": "float32", "range": [0.0, 1.0]},
+  "output": {"onnx_name": "Plus214_Output_0", "shape": [1, 10], "dtype": "float32", "meaning": "logits for digits 0-9"}
+}

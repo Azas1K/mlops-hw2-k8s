@@ -1,0 +1,17 @@
+# PVC под файлы модели — пункт 4 условия ДЗ2.
+# ReadWriteOnce: в kind одна нода и StorageClass standard (local-path), RWX там нет.
+# Обе реплики и Job живут на одной ноде, поэтому RWO хватает: том монтируется
+# в несколько Pod'ов одного узла. Для многонодового кластера понадобился бы RWX
+# (NFS/CSI) либо initContainer, копирующий модель в emptyDir каждой реплики.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: inference-data
+  labels:
+    app.kubernetes.io/name: inference
+    app.kubernetes.io/part-of: mlops-hw2
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
