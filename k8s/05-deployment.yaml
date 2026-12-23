@@ -110,11 +110,11 @@ spec:
             - secretRef:
                 name: inference-db
                 optional: true
-          env:
-            # версия сборки: видна в GET /v2 и в properties метаданных модели —
-            # по ней подтверждаются обновление и откат (доп. задание 6)
-            - name: BUILD_VERSION
-              value: "v1"
+          # BUILD_VERSION намеренно не задаётся здесь: версия сборки приходит
+          # из самого образа (ARG/ENV BUILD_VERSION в Dockerfile). Иначе
+          # значение из манифеста перекрыло бы образ, и метаданные не менялись
+          # бы при смене тега — обновление и откат (доп. задание 6) стали бы
+          # неотличимы друг от друга.
           volumeMounts:
             - name: model-data
               mountPath: /models

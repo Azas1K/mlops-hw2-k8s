@@ -158,13 +158,13 @@ if dep:
     if "inference-db" not in sources["secret"]:
         warn("Deployment inference: Secret inference-db не подключён (доп. задание 8)")
 
+    # BUILD_VERSION задаётся ТОЛЬКО образом (ARG/ENV в Dockerfile). Если задать её
+    # здесь, значение из манифеста перекроет образ, сервис будет отдавать одну и ту
+    # же версию на любом теге, и обновление с откатом станут неразличимы.
     env_names = {e["name"] for e in c.get("env", [])}
-    if "BUILD_VERSION" not in env_names:
-        err("Deployment inference: нет env BUILD_VERSION (доп. задание 6: версия в метаданных)")
-    else:
-        bv = next(e.get("value") for e in c["env"] if e["name"] == "BUILD_VERSION")
-        if bv != tag:
-            err(f"Deployment inference: BUILD_VERSION='{bv}' не совпадает с тегом образа '{tag}'")
+    if "BUILD_VERSION" in env_names:
+        err("Deployment inference: BUILD_VERSION задан в манифесте и перекроет версию "
+            "из образа — обновление и откат (доп. задание 6) не будут видны в метаданных")
 
     # том с моделью: смонтирован readOnly в контейнер сервиса
     vols = {v["name"]: v for v in pod.get("volumes", [])}
@@ -351,14 +351,23 @@ else:
         expected = cport.get("http" if chk.get("transport") == "http" else "grpc")
         if chk.get("port") != expected:
             err(f"check.yaml: port={chk.get('port')}, а контейнер слушает {expected} для {chk.get('transport')}")
-    img = chk.get("image", {})
-    if dep and img:
-        want = f"{img.get('repository')}:{img.get('tag')}"
-        have = dep["spec"]["template"]["spec"]["containers"][0]["image"]
-        if want != have:
-            err(f"check.yaml: образ {want} не совпадает с Deployment ({have})")
-    if img.get("tag") == "latest":
-        err("check.yaml: тег latest недопустим")
+    # Схема check.yaml проверена на самой программе курса: в режиме -manifests она
+    # разбирает файл строго и на любом неизвестном поле прерывает проверку, не
+    # выставляя оценку. Допустимы ровно эти поля.
+    allowed = {"transport", "port", "request", "db"}
+    for key in sorted(set(chk) - allowed):
+        err(f"check.yaml: поле '{key}' программа курса не понимает и прервёт проверку")
+    db = chk.get("db") or {}
+    if not isinstance(db, dict):
+        err("check.yaml: db должен быть словарём")
+    else:
+        for key in sorted(set(db) - {"request"}):
+            err(f"check.yaml: в db поле '{key}' недопустимо (разрешено только request)")
+        dbreq = db.get("request")
+        if dbreq and not (ROOT / dbreq).is_file():
+            err(f"check.yaml: файла запроса с признаками нет: {dbreq}")
+    if dep and tag == "latest":
+        err("Deployment inference: тег latest недопустим")
 
 # ---------------------------------------------- примеры inference-запросов
 import json  # noqa: E402
